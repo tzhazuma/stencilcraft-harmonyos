@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "StencilCraft Core native module"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "StencilCraft Core ArkUI workbench"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "StencilCraft Core"
+    },
+    {
+      "name": "reason_bluetooth",
+      "value": "连接蓝牙 SPP 切割机并发送切割任务"
+    },
+    {
+      "name": "reason_usb",
+      "value": "通过 USB OTG / USB DDK 访问切割机并发送切割任务"
+    }
+  ]
+}

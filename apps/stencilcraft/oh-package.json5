@@ -1,0 +1,10 @@
+{
+  "modelVersion": "5.0.0",
+  "name": "stencilcraft-ohos",
+  "version": "0.1.1",
+  "description": "StencilCraft on OpenHarmony: upstream cutting protocols + USB OTG (USB DDK) and Bluetooth SPP transports",
+  "main": "",
+  "author": "tzhazuma",
+  "license": "Apache-2.0",
+  "dependencies": {}
+}

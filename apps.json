@@ -1,0 +1,29 @@
+{
+  "stencilcraft": {
+    "owner": "storytold",
+    "repo": "stencilcraft",
+    "tag": "v0.1.1",
+    "commit": "11e40181ab2faeaa18e273d09d1e03c352664a2e",
+    "sha": "11e40181ab2faeaa18e273d09d1e03c352664a2e",
+    "version": "0.1.1",
+    "vcode": 110,
+    "bundle": "org.tzhazuma.stencilcraft.ohos",
+    "title": "StencilCraft USB OTG + Bluetooth",
+    "tag_release": "stencilcraft-v0.1.1-usb-bt-ohos",
+    "hap_name": "stencilcraft-0.1.1-usb-bt-openharmony-arm64.hap",
+    "crates": "geom,doc,kerf,tiling,machine",
+    "extra": [
+      {
+        "url": "https://github.com/storytold/craft-libs",
+        "rev": "875531c29b68d98190d976ccb577536f03c908c8"
+      },
+      {
+        "url": "https://github.com/storytold/vectorcraft",
+        "rev": "6b3a6b8788ebcb420d69449199cbdf323888d27e"
+      }
+    ],
+    "crate_list": "stencilcraft-geom, stencilcraft-doc, stencilcraft-kerf, stencilcraft-tiling, stencilcraft-machine, craft-machine, craft-plotter, craft-gcode, craft-geom, craft-pathops",
+    "napi_lib": "libstencilcraft.so",
+    "sym_prefix": "sc_"
+  }
+}

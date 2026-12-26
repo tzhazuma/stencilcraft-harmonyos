@@ -1,0 +1,205 @@
+name: Build StencilCraft OpenHarmony HAP (USB OTG + Bluetooth SPP)
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish signed .hap + SHA256SUMS.txt to GitHub Release stencilcraft-v0.1.1-usb-bt-ohos"
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-hap-stencilcraft-harmonyos
+  cancel-in-progress: false
+
+env:
+  TC_ROOT: ${{ github.workspace }}/.ohos-toolchain
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Rust stable with aarch64-unknown-linux-ohos target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-ohos
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-stencilcraft-harmonyos-${{ hashFiles('rust/stencilcraft_bridge/Cargo.toml', 'apps.json') }}
+
+      - name: Restore OpenHarmony SDK + CLT cache
+        id: tc_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.TC_ROOT }}
+          key: ohos-sdk-5.0.0.71-clt-5.0.11.100-stencilcraft-harmonyos-v1
+
+      - name: Set up OpenHarmony SDK and CLT (download once per cache)
+        run: python3 scripts/setup_ohos_toolchain.py --root "$TC_ROOT" --workers 16
+
+      - name: Save OpenHarmony SDK + CLT cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.TC_ROOT }}
+          key: ohos-sdk-5.0.0.71-clt-5.0.11.100-stencilcraft-harmonyos-v1
+
+      - name: CI vendoring (pinned stencilcraft + craft-libs + vectorcraft)
+        run: |
+          set -euo pipefail
+          python3 scripts/ci_vendor.py --app stencilcraft \
+            --work "$RUNNER_TEMP/vendor-src" \
+            --out rust/stencilcraft_bridge/vendor
+          test -f rust/stencilcraft_bridge/vendor/machine/Cargo.toml
+          test -f rust/stencilcraft_bridge/vendor/craft-machine/Cargo.toml
+          test -f rust/stencilcraft_bridge/vendor/craft-plotter/Cargo.toml
+          test -f rust/stencilcraft_bridge/vendor/craft-gcode/Cargo.toml
+          test -f rust/stencilcraft_bridge/vendor/craft-pathops/Cargo.toml
+          test -f rust/stencilcraft_bridge/vendor/linesweeper/Cargo.toml
+          echo "vendored crates:"
+          ls rust/stencilcraft_bridge/vendor
+
+      - name: Host cargo test (x86_64, upstream protocol encoders + transport sessions)
+        working-directory: rust/stencilcraft_bridge
+        run: cargo test --release
+
+      - name: Cross-compile Rust bridge (aarch64-unknown-linux-ohos)
+        env:
+          SDK_DIR: ${{ env.TC_ROOT }}/ohos-sdk
+        run: |
+          set -euo pipefail
+          BIN="$SDK_DIR/12/native/llvm/bin"
+          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_LINKER="$BIN/aarch64-unknown-linux-ohos-clang++"
+          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_AR="$BIN/llvm-ar"
+          export AR_aarch64_unknown_linux_ohos="$BIN/llvm-ar"
+          export CC_aarch64_unknown_linux_ohos="$BIN/aarch64-unknown-linux-ohos-clang"
+          export CXX_aarch64_unknown_linux_ohos="$BIN/aarch64-unknown-linux-ohos-clang++"
+          export CARGO_PROFILE_RELEASE_LTO=false
+          export CARGO_TERM_COLOR=always
+          (cd rust/stencilcraft_bridge && cargo build --release --target aarch64-unknown-linux-ohos)
+          staticlib="rust/stencilcraft_bridge/target/aarch64-unknown-linux-ohos/release/libstencilcraft_bridge.a"
+          test -f "$staticlib"
+          ls -l "$staticlib"
+          mkdir -p apps/stencilcraft/entry/src/main/cpp/prebuilt
+          cp "$staticlib" apps/stencilcraft/entry/src/main/cpp/prebuilt/libstencilcraft_bridge.a
+
+      - name: Build .hap with hvigor (ArkTS + CMake/NAPI linking Rust staticlib + USB DDK)
+        env:
+          SDK_DIR: ${{ env.TC_ROOT }}/ohos-sdk
+          CLT_DIR: ${{ env.TC_ROOT }}/command-line-tools
+        run: |
+          set -euo pipefail
+          export OHOS_BASE_SDK_HOME="$SDK_DIR"
+          export DEVECO_SDK_HOME="$SDK_DIR"
+          export DEVECO_NODE_HOME="$(dirname "$(dirname "$(command -v node)")")"
+          export NODE_HOME="$DEVECO_NODE_HOME"
+          echo "sdk.dir=$SDK_DIR" > apps/stencilcraft/local.properties
+          (cd apps/stencilcraft && bash "$CLT_DIR/bin/hvigorw" assembleHap --mode module -p product=default --no-daemon)
+          ls -l apps/stencilcraft/entry/build/default/outputs/default/
+
+      - name: Sign, verify and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ github.event.inputs.publish || 'true' }}
+          SDK_DIR: ${{ env.TC_ROOT }}/ohos-sdk
+        run: |
+          set -euo pipefail
+          BIN="$SDK_DIR/12/native/llvm/bin"
+          LIBDIR="$SDK_DIR/12/native/sysroot/usr/lib/aarch64-linux-ohos"
+          hap_name="stencilcraft-0.1.1-usb-bt-openharmony-arm64.hap"
+          unsigned="apps/stencilcraft/entry/build/default/outputs/default/entry-default-unsigned.hap"
+          test -f "$unsigned"
+          mkdir -p dist
+          out="dist/$hap_name"
+          python3 scripts/ohos_sign.py \
+            --unsigned "$unsigned" --out "$out" \
+            --bundle org.tzhazuma.stencilcraft.ohos --version-name 0.1.1 --version-code 110 \
+            --min-api 12 \
+            --materials "$GITHUB_WORKSPACE/signing" \
+            --jar "$SDK_DIR/12/toolchains/lib/hap-sign-tool.jar" \
+            --work "dist/sign-work"
+          rm -rf dist/extract && mkdir -p dist/extract
+          unzip -q -o "$out" "libs/arm64-v8a/*" "module.json" -d dist/extract
+          so="dist/extract/libs/arm64-v8a/libstencilcraft.so"
+          test -f "$so"
+          readelf -h "$so" | grep -E "Class:|Machine:"
+          readelf -h "$so" | grep -q "Class:.*ELF64"
+          readelf -h "$so" | grep -q "Machine:.*AArch64"
+          "$BIN/llvm-nm" -D --defined-only "$so" > dist/nm.txt
+          echo "Exported C ABI entry points in libstencilcraft.so:"
+          grep -E " T sc_" dist/nm.txt | head -26
+          for sym in sc_version sc_machines sc_cut_plan sc_cut_progress sc_cut_send_usb sc_cut_prepare_bt sc_cut_ack sc_cut_next_chunk_len sc_cut_copy_chunk sc_cut_push_rx sc_set_usb_io sc_export_svg; do
+            grep -q " T ${sym}$" dist/nm.txt || { echo "missing exported symbol ${sym}"; exit 1; }
+          done
+          echo "NEEDED of libstencilcraft.so:"
+          readelf -d "$so" | grep NEEDED
+          readelf -d "$so" | grep -q "NEEDED.*libusb_ndk.z.so" || { echo "libusb_ndk.z.so missing from NEEDED"; exit 1; }
+          # NEEDED closure: every dependency resolves to a library packaged in the HAP or in the OHOS sysroot.
+          missing=0
+          for f in dist/extract/libs/arm64-v8a/*.so; do
+            echo "== $(basename "$f")"
+            for dep in $(readelf -d "$f" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'); do
+              if [ -f "dist/extract/libs/arm64-v8a/$dep" ] || [ -f "$LIBDIR/$dep" ]; then
+                echo "   ok      $dep"
+              else
+                echo "   MISSING $dep"; missing=$((missing + 1))
+              fi
+            done
+          done
+          test "$missing" -eq 0
+          unzip -l "$out" | grep -E "ets/modules.abc|libs/arm64-v8a/" || true
+          unzip -l "$out" | grep -q "ets/modules.abc"
+          modjson="$(unzip -p "$out" module.json)"
+          echo "module.json permission strings:"
+          echo "$modjson" | grep -o '"ohos.permission.[A-Z_]*"' | sort -u
+          echo "$modjson" | grep -q '"ohos.permission.ACCESS_BLUETOOTH"'
+          echo "$modjson" | grep -q '"ohos.permission.ACCESS_DDK_USB"'
+          (cd dist && sha256sum "$hap_name" > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+          if [ "$PUBLISH" = "true" ]; then
+            rel_tag="stencilcraft-v0.1.1-usb-bt-ohos"
+            notes=$(cat <<'NOTES'
+          StencilCraft — OpenHarmony / HarmonyOS native package (arm64-v8a .hap) with USB OTG and Bluetooth SPP cutting transports
+
+          - Upstream: stencilcraft v0.1.1 (commit 11e40181ab2faeaa18e273d09d1e03c352664a2e)
+          - Cutting protocol layer: storytold/craft-libs @ 875531c29b68d98190d976ccb577536f03c908c8 — craft-machine catalog (machines.toml), craft-plotter (GP-GL / HP-GL / DMPL), craft-gcode (Grbl G-code), craft-geom, craft-pathops
+          - Rust bridge (aarch64-unknown-linux-ohos): stencilcraft-geom/-doc/-kerf/-tiling + stencilcraft-machine + craft-machine, built as one NAPI .so (libstencilcraft.so)
+          - USB OTG: ArkTS @ohos.usbManager enumeration / requestRight + NDK USB DDK (libusb_ndk.z.so: OH_Usb_Init / OH_Usb_GetConfigDescriptor / OH_Usb_ClaimInterface / OH_Usb_SendPipeRequest) driven by the upstream craft-machine send session
+          - Bluetooth SPP: ArkTS @ohos.bluetooth.socket sppConnect / sppWrite / sppRead (RFCOMM, UUID 00001101-0000-1000-8000-00805f9b34fb) streaming the upstream encoded packet queue
+          - Dry-run mode encodes and queues packets using the real upstream protocol encoders without any hardware
+          - Built on GitHub Actions with OpenHarmony 5.0.0 (API 12) NDK + hvigor; signed offline with public OpenHarmony debug materials (verify-app passed in CI)
+          - NOT tested on a physical HarmonyOS/OpenHarmony device or with real cutter hardware yet
+
+          Asset: `stencilcraft-0.1.1-usb-bt-openharmony-arm64.hap` with `SHA256SUMS.txt`.
+          NOTES
+          )
+            if gh release view "$rel_tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release upload "$rel_tag" -R "$GITHUB_REPOSITORY" --clobber "$PWD/dist/$hap_name" "$PWD/dist/SHA256SUMS.txt"
+            else
+              gh release create "$rel_tag" -R "$GITHUB_REPOSITORY" \
+                --title "StencilCraft 0.1.1 — OpenHarmony arm64 (.hap) with USB OTG + Bluetooth SPP" \
+                --notes "$notes" \
+                "$PWD/dist/$hap_name" "$PWD/dist/SHA256SUMS.txt"
+            fi
+            gh release view "$rel_tag" -R "$GITHUB_REPOSITORY" --json url,assets --jq '{url, assets:[.assets[]|{name,size,digest}]}'
+          fi

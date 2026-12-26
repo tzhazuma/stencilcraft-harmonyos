@@ -1,0 +1,12 @@
+apps/*/entry/build/
+apps/*/entry/.preview/
+apps/*/entry/src/main/cpp/prebuilt/*.a
+apps/*/local.properties
+apps/*/oh_modules/
+apps/*/hvigor/.hvigor/
+rust/*/vendor/
+rust/*/target/
+dist/
+.ohos-toolchain/
+__pycache__/
+*.pyc

@@ -1,0 +1,30 @@
+[package]
+name = "stencilcraft-ohos-bridge"
+version = "0.1.1"
+edition = "2021"
+publish = false
+description = "C ABI bridge exposing the upstream StencilCraft crates and craft-machine cutting protocols (GP-GL/HP-GL/DMPL/G-code) to OpenHarmony, with USB OTG and Bluetooth SPP transports"
+
+[lib]
+name = "stencilcraft_bridge"
+crate-type = ["staticlib", "rlib"]
+
+[workspace]
+
+[dependencies]
+stencilcraft-geom = { path = "vendor/geom" }
+stencilcraft-doc = { path = "vendor/doc" }
+stencilcraft-kerf = { path = "vendor/kerf" }
+stencilcraft-tiling = { path = "vendor/tiling" }
+stencilcraft-machine = { path = "vendor/machine" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# craft-pathops (vendored through craft-machine) depends on linesweeper 0.5; craft-libs
+# ships a patched copy under vendor/linesweeper, which ci_vendor.py copies to vendor/linesweeper.
+[patch.crates-io]
+linesweeper = { path = "vendor/linesweeper" }
+
+[profile.release]
+lto = false
+opt-level = "s"
