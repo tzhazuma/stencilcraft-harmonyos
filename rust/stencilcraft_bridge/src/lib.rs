@@ -462,7 +462,7 @@ pub extern "C" fn sc_free_string(p: *mut c_char) {
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use stencilcraft_machine::{
-    dry_run, protocol_for, Capabilities, CutJob, CutOrder, CutProgram, DeviceRegistry, DriverEvent, MachineDriver, MachineError,
+    dry_run, Capabilities, CutJob, CutOrder, CutProgram, DeviceRegistry, DriverEvent, MachineDriver, MachineError,
     MachineStatus, Mat, OpKind, OpSettings, Operation as CutOperation, ProtocolId, SessionHooks, ToolKind, Transport,
     AUTO_PACKET_BYTES,
 };
@@ -1044,7 +1044,8 @@ pub unsafe extern "C" fn sc_cut_push_rx(data: *const u8, len: i32) -> i32 {
     s.rx.extend_from_slice(slice);
     if s.rx.len() > 32768 {
         let keep = 32768;
-        s.rx.drain(0..s.rx.len() - keep);
+        let excess = s.rx.len() - keep;
+        s.rx.drain(0..excess);
     }
     let text = clean_rx(slice);
     push_log(&mut s, format!("RX {} bytes: {}", len, text));
@@ -1090,7 +1091,8 @@ fn record_rx(bytes: &[u8]) {
     s.rx.extend_from_slice(bytes);
     if s.rx.len() > 32768 {
         let keep = 32768;
-        s.rx.drain(0..s.rx.len() - keep);
+        let excess = s.rx.len() - keep;
+        s.rx.drain(0..excess);
     }
     let text = clean_rx(bytes);
     push_log(&mut s, format!("RX {} bytes: {}", bytes.len(), text));
@@ -1524,12 +1526,12 @@ mod tests {
     #[test]
     fn hpgl_and_dmpl_plans_encode() {
         let _g = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let hp = ring_scene("generic-hpgl");
+        let hp = ring_scene("generic-hpgl").replace("\"force\":10,\"speed\":5,", "");
         let v = call_str(&hp, sc_cut_plan);
         assert_eq!(v["ok"], true, "{v}");
         assert_eq!(v["protocol"], "hpgl");
         assert!(v["preview"].as_str().unwrap().contains("PU"), "{v}");
-        let dm = ring_scene("generic-dmpl");
+        let dm = ring_scene("generic-dmpl").replace("\"force\":10,\"speed\":5,", "");
         let v = call_str(&dm, sc_cut_plan);
         assert_eq!(v["ok"], true, "{v}");
         assert_eq!(v["protocol"], "dmpl");
@@ -1632,7 +1634,7 @@ mod tests {
         let events = res["events"].as_array().unwrap();
         assert!(events.iter().any(|e| e.as_str().unwrap().starts_with("sent:")));
         assert!(events.iter().any(|e| e.as_str().unwrap() == "done"));
-        let written = mock.lock().unwrap().0.clone();
+        let written = MOCK.get().unwrap().lock().unwrap().0.clone();
         assert_eq!(written.len(), plan_bytes);
         // The mock received the exact G-code stream (no \r, ends with newline).
         assert!(written.ends_with(b"\n"));
